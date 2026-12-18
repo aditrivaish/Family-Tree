@@ -1,0 +1,1140 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Kinfolk — Interactive Family Tree</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
+          colors: {
+            brand: {
+              50: '#eef2ff',
+              100: '#e0e7ff',
+              400: '#818cf8',
+              500: '#6366f1',
+              600: '#4f46e5',
+              700: '#4338ca',
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden;
+      font-family: 'Inter', system-ui, sans-serif;
+    }
+
+    /* Ambient dot grid background */
+    .canvas-bg {
+      background-color: #f8fafc;
+      background-image: radial-gradient(rgba(100, 116, 139, 0.22) 1px, transparent 1px);
+      background-size: 28px 28px;
+      transition: background-color 0.3s ease;
+    }
+    .dark .canvas-bg {
+      background-color: #0b0f19;
+      background-image: radial-gradient(rgba(148, 163, 184, 0.16) 1px, transparent 1px);
+      background-size: 28px 28px;
+    }
+
+    /* Subtle ambient glow */
+    .ambient-glow {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background:
+        radial-gradient(circle at 18% 20%, rgba(99, 102, 241, 0.10), transparent 42%),
+        radial-gradient(circle at 82% 78%, rgba(236, 72, 153, 0.08), transparent 42%);
+      z-index: 0;
+    }
+    .dark .ambient-glow {
+      background:
+        radial-gradient(circle at 18% 20%, rgba(99, 102, 241, 0.14), transparent 44%),
+        radial-gradient(circle at 82% 78%, rgba(16, 185, 129, 0.09), transparent 44%);
+    }
+
+    /* Interactive viewport */
+    #viewport {
+      position: fixed;
+      inset: 0;
+      overflow: hidden;
+      cursor: grab;
+      touch-action: none;
+      z-index: 1;
+    }
+    #viewport.grabbing { cursor: grabbing; }
+
+    #world {
+      position: absolute;
+      top: 0; left: 0;
+      transform-origin: 0 0;
+      will-change: transform;
+    }
+    #world.smooth-transition {
+      transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    /* SVG Connectors layer */
+    #connectors {
+      position: absolute;
+      top: -4000px; left: -4000px;
+      width: 8000px; height: 8000px;
+      overflow: visible;
+      pointer-events: none;
+      z-index: 1;
+    }
+    .connector-path {
+      fill: none;
+      stroke-linecap: round;
+      transition: d 0.45s cubic-bezier(0.22, 1, 0.36, 1), stroke 0.3s ease;
+    }
+
+    /* Glassmorphic Node Card */
+    .node-card {
+      position: absolute;
+      width: 224px;
+      transform: translate(-50%, -50%);
+      transition:
+        left 0.5s cubic-bezier(0.22, 1, 0.36, 1),
+        top 0.5s cubic-bezier(0.22, 1, 0.36, 1),
+        box-shadow 0.25s ease,
+        border-color 0.25s ease,
+        transform 0.2s ease;
+      z-index: 2;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+    }
+    .node-card:hover {
+      z-index: 10;
+      transform: translate(-50%, calc(-50% - 4px));
+    }
+    .node-card.selected {
+      z-index: 15;
+      box-shadow: 0 0 0 2px #6366f1, 0 20px 38px -12px rgba(99, 102, 241, 0.42);
+    }
+    @keyframes pulseRing {
+      0% { box-shadow: 0 0 0 0 rgba(99, 102, 241, 0.7); }
+      70% { box-shadow: 0 0 0 18px rgba(99, 102, 241, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(99, 102, 241, 0); }
+    }
+    .node-card.focus-pulse {
+      animation: pulseRing 1.1s ease-out 2;
+      z-index: 20;
+    }
+
+    /* Glass panels */
+    .glass-panel {
+      background: rgba(255, 255, 255, 0.78);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(226, 232, 240, 0.9);
+    }
+    .dark .glass-panel {
+      background: rgba(17, 24, 39, 0.72);
+      border: 1px solid rgba(51, 65, 85, 0.65);
+    }
+
+    /* Scrollbar styling */
+    .custom-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+    .custom-scroll::-webkit-scrollbar-track { background: transparent; }
+    .custom-scroll::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.4); border-radius: 9999px; }
+    .custom-scroll::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.65); }
+
+    /* Modal animation */
+    .modal-backdrop {
+      transition: opacity 0.25s ease;
+    }
+    .modal-content {
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
+    }
+    .modal-hidden { opacity: 0; pointer-events: none; }
+    .modal-hidden .modal-content { transform: translateY(16px) scale(0.97); opacity: 0; }
+  </style>
+</head>
+<body class="canvas-bg text-slate-900 dark:text-slate-100 select-none">
+  <div class="ambient-glow"></div>
+
+  <!-- Top Navigation Bar -->
+  <header class="fixed top-3 left-3 right-3 z-30 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+    <!-- Brand -->
+    <div class="glass-panel pointer-events-auto flex items-center gap-2.5 rounded-2xl px-3.5 py-2 shadow-lg shadow-slate-900/5 dark:shadow-black/30">
+      <div class="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 text-white shadow-md">
+        <svg class="w-4.5 h-4.5" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="5" r="3"></circle>
+          <circle cx="5" cy="19" r="3"></circle>
+          <circle cx="19" cy="19" r="3"></circle>
+          <path d="M12 8v4m0 0-7 4m7-4 7 4"></path>
+        </svg>
+      </div>
+      <div class="leading-tight">
+        <h1 class="text-sm font-semibold tracking-tight">Kinfolk</h1>
+        <p class="text-[11px] text-slate-500 dark:text-slate-400" id="memberCountLabel">5 members</p>
+      </div>
+    </div>
+
+    <!-- Search Bar -->
+    <div class="relative pointer-events-auto flex-1 max-w-xs min-w-[170px] order-3 sm:order-2 w-full sm:w-auto">
+      <div class="glass-panel flex items-center gap-2 rounded-2xl px-3 py-2 shadow-lg shadow-slate-900/5 dark:shadow-black/30">
+        <svg class="w-4 h-4 text-slate-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="8"></circle>
+          <path d="m21 21-4.3-4.3"></path>
+        </svg>
+        <input id="searchInput" type="text" placeholder="Search family member..." autocomplete="off"
+               class="w-full bg-transparent text-xs sm:text-sm outline-none placeholder:text-slate-400 dark:placeholder:text-slate-500" />
+        <button id="clearSearchBtn" class="hidden text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5 rounded-full" title="Clear">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <!-- Search Results Dropdown -->
+      <div id="searchResults" class="hidden absolute top-full mt-2 left-0 right-0 glass-panel rounded-2xl shadow-2xl overflow-hidden max-h-60 overflow-y-auto custom-scroll z-50"></div>
+    </div>
+
+    <!-- Action Controls -->
+    <div class="glass-panel pointer-events-auto flex items-center gap-1 rounded-2xl p-1.5 shadow-lg shadow-slate-900/5 dark:shadow-black/30 order-2 sm:order-3">
+      <button id="exportBtn" class="p-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700/70 transition" title="Export JSON">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+        </svg>
+      </button>
+      <label class="p-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700/70 transition cursor-pointer" title="Import JSON">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
+        </svg>
+        <input id="importInput" type="file" accept=".json,application/json" class="hidden" />
+      </label>
+      <div class="w-px h-5 bg-slate-300/70 dark:bg-slate-700 mx-0.5"></div>
+      <button id="themeToggle" class="p-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700/70 transition" title="Toggle Theme">
+        <!-- Sun -->
+        <svg id="sunIcon" class="w-4 h-4 hidden dark:block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+        </svg>
+        <!-- Moon -->
+        <svg id="moonIcon" class="w-4 h-4 block dark:hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Interactive Pan & Zoom Canvas -->
+  <main id="viewport">
+    <div id="world">
+      <svg id="connectors" viewBox="-4000 -4000 8000 8000"></svg>
+      <div id="nodesLayer"></div>
+    </div>
+  </main>
+
+  <!-- Bottom Floating Zoom & Add Controls -->
+  <div class="fixed bottom-4 left-4 right-4 z-30 flex items-end justify-between pointer-events-none">
+    <!-- Zoom Controls -->
+    <div class="glass-panel pointer-events-auto flex items-center gap-1 rounded-2xl p-1.5 shadow-xl shadow-slate-900/10 dark:shadow-black/40">
+      <button id="zoomOutBtn" class="p-2.5 rounded-xl hover:bg-slate-200/70 dark:hover:bg-slate-700/70 transition" title="Zoom Out">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      </button>
+      <span id="zoomLabel" class="text-[11px] font-medium w-10 text-center text-slate-600 dark:text-slate-300">100%</span>
+      <button id="zoomInBtn" class="p-2.5 rounded-xl hover:bg-slate-200/70 dark:hover:bg-slate-700/70 transition" title="Zoom In">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      </button>
+      <div class="w-px h-5 bg-slate-300/70 dark:bg-slate-700 mx-0.5"></div>
+      <button id="resetViewBtn" class="p-2.5 rounded-xl hover:bg-slate-200/70 dark:hover:bg-slate-700/70 transition" title="Reset & Center View">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>
+        </svg>
+      </button>
+    </div>
+
+    <!-- Primary Add Member FAB -->
+    <button id="fabAddBtn" class="pointer-events-auto flex items-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 active:scale-95 text-white px-4 py-3 text-sm font-medium shadow-xl shadow-indigo-500/30 transition">
+      <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      <span>Add Member</span>
+    </button>
+  </div>
+
+  <!-- Node Detail / Quick Action Drawer (appears when a node is selected) -->
+  <aside id="detailDrawer" class="fixed top-20 right-3 sm:right-4 w-[calc(100%-24px)] max-w-xs z-30 glass-panel rounded-3xl p-4 shadow-2xl shadow-slate-900/15 dark:shadow-black/50 transition-all duration-300 translate-x-[120%] opacity-0 pointer-events-none">
+    <div class="flex items-start justify-between gap-2 mb-3">
+      <div class="flex items-center gap-3 min-w-0">
+        <div id="drawerAvatar" class="w-12 h-12 rounded-2xl flex items-center justify-center text-xl font-semibold text-white shadow-md shrink-0"></div>
+        <div class="min-w-0">
+          <h2 id="drawerName" class="text-base font-semibold truncate"></h2>
+          <span id="drawerBadge" class="inline-block text-[11px] font-medium px-2 py-0.5 rounded-full mt-0.5"></span>
+        </div>
+      </div>
+      <button id="closeDrawerBtn" class="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-slate-700/60 transition">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+
+    <div id="drawerBirth" class="text-xs text-slate-500 dark:text-slate-400 mb-2"></div>
+    <p id="drawerBio" class="text-xs leading-relaxed text-slate-600 dark:text-slate-300 mb-4 max-h-24 overflow-y-auto custom-scroll"></p>
+
+    <div class="grid grid-cols-2 gap-2">
+      <button id="drawerAddRelativeBtn" class="col-span-2 flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium py-2.5 transition shadow-md shadow-indigo-500/20">
+        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        Add Relative to This Person
+      </button>
+      <button id="drawerEditBtn" class="flex items-center justify-center gap-1.5 rounded-xl bg-slate-200/80 dark:bg-slate-700/80 hover:bg-slate-300/80 dark:hover:bg-slate-600/80 text-xs font-medium py-2 transition">
+        Edit
+      </button>
+      <button id="drawerDeleteBtn" class="flex items-center justify-center gap-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-400 text-xs font-medium py-2 transition">
+        Delete
+      </button>
+    </div>
+  </aside>
+
+  <!-- Add / Edit Member Modal -->
+  <div id="memberModal" class="modal-backdrop modal-hidden fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/50 backdrop-blur-sm">
+    <div class="modal-content glass-panel w-full max-w-md rounded-3xl p-5 sm:p-6 shadow-2xl max-h-[92vh] overflow-y-auto custom-scroll">
+      <div class="flex items-center justify-between mb-4">
+        <h2 id="modalTitle" class="text-lg font-semibold tracking-tight">Add Family Member</h2>
+        <button id="closeModalBtn" class="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-slate-700/60 transition">
+          <svg class="w-4.5 h-4.5" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <form id="memberForm" class="space-y-3.5">
+        <input type="hidden" id="formId" />
+
+        <div>
+          <label class="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Full Name *</label>
+          <input id="formName" type="text" required placeholder="e.g., Aarav Sharma"
+                 class="w-full rounded-xl bg-white/80 dark:bg-slate-800/80 border border-slate-300/80 dark:border-slate-700 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-indigo-500 transition" />
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Relationship</label>
+            <select id="formRelationship"
+                    class="w-full rounded-xl bg-white/80 dark:bg-slate-800/80 border border-slate-300/80 dark:border-slate-700 px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-indigo-500 transition">
+              <option value="Self">Self (You)</option>
+              <option value="Father">Father</option>
+              <option value="Mother">Mother</option>
+              <option value="Spouse/Partner">Spouse / Partner</option>
+              <option value="Son">Son</option>
+              <option value="Daughter">Daughter</option>
+              <option value="Brother">Brother</option>
+              <option value="Sister">Sister</option>
+              <option value="Grandfather">Grandfather</option>
+              <option value="Grandmother">Grandmother</option>
+              <option value="Custom">Custom</option>
+            </select>
+          </div>
+          <div id="customRelWrap" class="hidden">
+            <label class="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Custom Label</label>
+            <input id="formCustomRel" type="text" placeholder="e.g., Uncle, Cousin"
+                   class="w-full rounded-xl bg-white/80 dark:bg-slate-800/80 border border-slate-300/80 dark:border-slate-700 px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-indigo-500 transition" />
+          </div>
+          <div id="relatedToWrap">
+            <label class="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Related To</label>
+            <select id="formRelatedTo"
+                    class="w-full rounded-xl bg-white/80 dark:bg-slate-800/80 border border-slate-300/80 dark:border-slate-700 px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-indigo-500 transition"></select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Birth Year / Date</label>
+            <input id="formBirth" type="text" placeholder="e.g., 1995 or May 12, 1995"
+                   class="w-full rounded-xl bg-white/80 dark:bg-slate-800/80 border border-slate-300/80 dark:border-slate-700 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-indigo-500 transition" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Emoji (optional)</label>
+            <input id="formEmoji" type="text" maxlength="2" placeholder="e.g., 😊 (blank = initial)"
+                   class="w-full rounded-xl bg-white/80 dark:bg-slate-800/80 border border-slate-300/80 dark:border-slate-700 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-indigo-500 transition" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">Avatar Color</label>
+          <div id="colorPicker" class="flex flex-wrap gap-2"></div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Bio / Note (optional)</label>
+          <textarea id="formBio" rows="2" placeholder="A short memory, hometown, or fun fact..."
+                    class="w-full rounded-xl bg-white/80 dark:bg-slate-800/80 border border-slate-300/80 dark:border-slate-700 px-3.5 py-2 text-sm outline-none focus:ring-2 focus:ring-indigo-500 transition resize-none"></textarea>
+        </div>
+
+        <div class="flex items-center justify-end gap-2 pt-2">
+          <button type="button" id="cancelModalBtn" class="px-4 py-2.5 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700/70 transition">
+            Cancel
+          </button>
+          <button type="submit" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white text-sm font-medium shadow-lg shadow-indigo-500/25 transition">
+            Save Member
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Custom Delete Confirmation Modal -->
+  <div id="confirmModal" class="modal-backdrop modal-hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-sm">
+    <div class="modal-content glass-panel w-full max-w-sm rounded-3xl p-5 shadow-2xl text-center">
+      <div class="mx-auto w-11 h-11 rounded-2xl bg-rose-500/15 text-rose-500 flex items-center justify-center mb-3">
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>
+        </svg>
+      </div>
+      <h3 class="text-base font-semibold mb-1">Remove Family Member?</h3>
+      <p id="confirmText" class="text-xs text-slate-500 dark:text-slate-400 mb-5">This will remove them from your tree.</p>
+      <div class="flex gap-2 justify-center">
+        <button id="confirmCancelBtn" class="flex-1 py-2.5 rounded-xl text-xs font-medium bg-slate-200/80 dark:bg-slate-700/80 hover:bg-slate-300/80 dark:hover:bg-slate-600/80 transition">Cancel</button>
+        <button id="confirmYesBtn" class="flex-1 py-2.5 rounded-xl text-xs font-medium bg-rose-600 hover:bg-rose-500 text-white shadow-md shadow-rose-500/25 transition">Remove</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-[60] glass-panel px-4 py-2 rounded-2xl text-xs font-medium shadow-xl opacity-0 pointer-events-none transition-all duration-300 -translate-y-2"></div>
+
+  <script>
+    (() => {
+      const STORAGE_KEY = 'kinfolk_family_tree_v1';
+      const THEME_KEY = 'kinfolk_theme';
+
+      const AVATAR_COLORS = [
+        '#6366f1', '#8b5cf6', '#ec4899', '#f43f5e',
+        '#f97316', '#f59e0b', '#10b981', '#06b6d4', '#3b82f6'
+      ];
+
+      const REL_BADGE_STYLES = {
+        'Self': 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300',
+        'Father': 'bg-sky-500/15 text-sky-600 dark:text-sky-300',
+        'Mother': 'bg-pink-500/15 text-pink-600 dark:text-pink-300',
+        'Spouse/Partner': 'bg-rose-500/15 text-rose-600 dark:text-rose-300',
+        'Son': 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300',
+        'Daughter': 'bg-teal-500/15 text-teal-600 dark:text-teal-300',
+        'Brother': 'bg-cyan-500/15 text-cyan-600 dark:text-cyan-300',
+        'Sister': 'bg-fuchsia-500/15 text-fuchsia-600 dark:text-fuchsia-300',
+        'Grandfather': 'bg-amber-500/15 text-amber-600 dark:text-amber-300',
+        'Grandmother': 'bg-orange-500/15 text-orange-600 dark:text-orange-300',
+        'Custom': 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
+      };
+
+      // Welcoming starter tree
+      const DEFAULT_DATA = [
+        {
+          id: 'p_you',
+          name: 'You',
+          relationship: 'Self',
+          customRel: '',
+          relatedTo: null,
+          birth: '1998',
+          bio: 'Click this card to personalize your name, birth year, and add your story.',
+          color: '#6366f1',
+          emoji: '✨'
+        },
+        {
+          id: 'p_father',
+          name: 'Father',
+          relationship: 'Father',
+          customRel: '',
+          relatedTo: 'p_you',
+          birth: '1968',
+          bio: 'Always there with steady advice and a warm smile.',
+          color: '#0ea5e9',
+          emoji: '👨'
+        },
+        {
+          id: 'p_mother',
+          name: 'Mother',
+          relationship: 'Mother',
+          customRel: '',
+          relatedTo: 'p_you',
+          birth: '1970',
+          bio: 'The heart of the family who brings everyone together.',
+          color: '#ec4899',
+          emoji: '👩'
+        },
+        {
+          id: 'p_spouse',
+          name: 'Partner',
+          relationship: 'Spouse/Partner',
+          customRel: '',
+          relatedTo: 'p_you',
+          birth: '1999',
+          bio: 'Click to edit or replace with your partner’s name.',
+          color: '#f43f5e',
+          emoji: '❤️'
+        },
+        {
+          id: 'p_sibling',
+          name: 'Sibling',
+          relationship: 'Sister',
+          customRel: '',
+          relatedTo: 'p_you',
+          birth: '2001',
+          bio: 'Best friend from day one.',
+          color: '#10b981',
+          emoji: '🌿'
+        }
+      ];
+
+      // State
+      let members = [];
+      let selectedId = null;
+      let positions = new Map(); // id -> { x, y, gen }
+      let deleteTargetId = null;
+      let chosenColor = AVATAR_COLORS[0];
+
+      // Camera state
+      const camera = { x: 0, y: 0, scale: 1 };
+      let isDragging = false;
+      let dragStartX = 0, dragStartY = 0;
+      let camStartX = 0, camStartY = 0;
+
+      // DOM elements
+      const viewport = document.getElementById('viewport');
+      const world = document.getElementById('world');
+      const connectorsSvg = document.getElementById('connectors');
+      const nodesLayer = document.getElementById('nodesLayer');
+      const zoomLabel = document.getElementById('zoomLabel');
+      const memberCountLabel = document.getElementById('memberCountLabel');
+
+      const searchInput = document.getElementById('searchInput');
+      const clearSearchBtn = document.getElementById('clearSearchBtn');
+      const searchResults = document.getElementById('searchResults');
+
+      const detailDrawer = document.getElementById('detailDrawer');
+      const memberModal = document.getElementById('memberModal');
+      const memberForm = document.getElementById('memberForm');
+      const confirmModal = document.getElementById('confirmModal');
+      const toastEl = document.getElementById('toast');
+
+      // Utilities
+      const uid = () => 'p_' + Math.random().toString(36).slice(2, 9);
+      const getLabel = (m) => m.relationship === 'Custom' && m.customRel ? m.customRel : (m.relationship === 'Self' ? 'You' : m.relationship);
+      const getInitials = (name) => name.trim().split(/\s+/).slice(0, 2).map(s => s[0]?.toUpperCase() || '').join('') || '?';
+
+      let toastTimer;
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.remove('opacity-0', '-translate-y-2');
+        toastEl.classList.add('opacity-100', 'translate-y-0');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          toastEl.classList.add('opacity-0', '-translate-y-2');
+          toastEl.classList.remove('opacity-100', 'translate-y-0');
+        }, 2400);
+      }
+
+      // Theme
+      function initTheme() {
+        const saved = localStorage.getItem(THEME_KEY);
+        if (saved === 'light') document.documentElement.classList.remove('dark');
+        else document.documentElement.classList.add('dark');
+      }
+      document.getElementById('themeToggle').addEventListener('click', () => {
+        const isDark = document.documentElement.classList.toggle('dark');
+        localStorage.setItem(THEME_KEY, isDark ? 'dark' : 'light');
+        renderConnectors();
+      });
+
+      // Persistence
+      function loadData() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              members = parsed;
+              return;
+            }
+          }
+        } catch (e) { console.warn('Could not load saved tree:', e); }
+        members = JSON.parse(JSON.stringify(DEFAULT_DATA));
+      }
+      function saveData() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(members));
+        } catch (e) { console.warn('Could not save tree:', e); }
+      }
+
+      // Hierarchical Layout Algorithm (generations aligned vertically, zero overlap)
+      function getRelGenDelta(rel) {
+        switch (rel) {
+          case 'Grandfather':
+          case 'Grandmother': return -2;
+          case 'Father':
+          case 'Mother': return -1;
+          case 'Son':
+          case 'Daughter': return 1;
+          default: return 0; // Spouse/Partner, Brother, Sister, Self, Custom
+        }
+      }
+
+      function computeLayout() {
+        positions.clear();
+        if (members.length === 0) return;
+
+        const map = new Map(members.map(m => [m.id, m]));
+        const genMap = new Map();
+
+        // Assign generation numbers iteratively
+        const root = members.find(m => m.relationship === 'Self') || members[0];
+        genMap.set(root.id, 0);
+
+        for (let pass = 0; pass < members.length + 2; pass++) {
+          let changed = false;
+          for (const m of members) {
+            if (genMap.has(m.id)) continue;
+            if (m.relatedTo && genMap.has(m.relatedTo)) {
+              genMap.set(m.id, genMap.get(m.relatedTo) + getRelGenDelta(m.relationship));
+              changed = true;
+            }
+          }
+          if (!changed) break;
+        }
+        // Fallback for any disconnected nodes
+        members.forEach(m => { if (!genMap.has(m.id)) genMap.set(m.id, 0); });
+
+        // Group by generation
+        const rows = new Map();
+        members.forEach(m => {
+          const g = genMap.get(m.id);
+          if (!rows.has(g)) rows.set(g, []);
+          rows.get(g).push(m);
+        });
+
+        const X_GAP = 276;
+        const Y_GAP = 185;
+        const SPOUSE_GAP = 250;
+
+        // Sort each row so spouses sit side-by-side and root is centered
+        const sortedGens = Array.from(rows.keys()).sort((a, b) => a - b);
+        for (const g of sortedGens) {
+          const row = rows.get(g);
+          const placed = new Set();
+          const ordered = [];
+
+          // Prioritize root and its spouse first
+          const prioritized = [...row].sort((a, b) => {
+            if (a.id === root.id) return -1;
+            if (b.id === root.id) return 1;
+            if (a.relationship === 'Father' && b.relationship === 'Mother') return -1;
+            if (a.relationship === 'Mother' && b.relationship === 'Father') return 1;
+            return 0;
+          });
+
+          for (const m of prioritized) {
+            if (placed.has(m.id)) continue;
+            ordered.push(m);
+            placed.add(m.id);
+
+            // Attach direct spouse right next to them
+            const spouse = row.find(other =>
+              !placed.has(other.id) &&
+              ((other.relationship === 'Spouse/Partner' && other.relatedTo === m.id) ||
+               (m.relationship === 'Spouse/Partner' && m.relatedTo === other.id))
+            );
+            if (spouse) {
+              ordered.push(spouse);
+              placed.add(spouse.id);
+            }
+          }
+
+          // Compute X coordinates centered around 0
+          let cursor = 0;
+          const localXs = [];
+          for (let i = 0; i < ordered.length; i++) {
+            if (i > 0) {
+              const prev = ordered[i - 1];
+              const curr = ordered[i];
+              const isSpousePair =
+                (curr.relationship === 'Spouse/Partner' && curr.relatedTo === prev.id) ||
+                (prev.relationship === 'Spouse/Partner' && prev.relatedTo === curr.id);
+              cursor += isSpousePair ? SPOUSE_GAP : X_GAP;
+            }
+            localXs.push(cursor);
+          }
+          const mid = localXs.length ? (localXs[0] + localXs[localXs.length - 1]) / 2 : 0;
+
+          ordered.forEach((m, idx) => {
+            positions.set(m.id, {
+              x: localXs[idx] - mid,
+              y: g * Y_GAP,
+              gen: g
+            });
+          });
+        }
+      }
+
+      // Render SVG Bézier Connectors
+      function renderConnectors() {
+        const isDark = document.documentElement.classList.contains('dark');
+        const lineColor = isDark ? 'rgba(148, 163, 184, 0.38)' : 'rgba(100, 116, 139, 0.42)';
+        const spouseColor = isDark ? 'rgba(244, 114, 182, 0.65)' : 'rgba(225, 29, 72, 0.55)';
+        const siblingColor = isDark ? 'rgba(129, 140, 248, 0.45)' : 'rgba(99, 102, 241, 0.42)';
+
+        let pathsHtml = '';
+        for (const m of members) {
+          if (!m.relatedTo) continue;
+          const pFrom = positions.get(m.relatedTo);
+          const pTo = positions.get(m.id);
+          if (!pFrom || !pTo) continue;
+
+          if (m.relationship === 'Spouse/Partner') {
+            // Smooth horizontal curve between partners
+            const mx = (pFrom.x + pTo.x) / 2;
+            const d = `M ${pFrom.x} ${pFrom.y} Q ${mx} ${pFrom.y - 14}, ${pTo.x} ${pTo.y}`;
+            pathsHtml += `<path class="connector-path" d="${d}" stroke="${spouseColor}" stroke-width="2.5" stroke-dasharray="6 5" />`;
+          } else if (Math.abs(pFrom.y - pTo.y) < 10) {
+            // Sibling / same-gen subtle arch
+            const mx = (pFrom.x + pTo.x) / 2;
+            const archY = pFrom.y - 72;
+            const d = `M ${pFrom.x} ${pFrom.y - 38} Q ${mx} ${archY}, ${pTo.x} ${pTo.y - 38}`;
+            pathsHtml += `<path class="connector-path" d="${d}" stroke="${siblingColor}" stroke-width="2" />`;
+          } else {
+            // Vertical hierarchical Bézier curve
+            const top = pFrom.y < pTo.y ? pFrom : pTo;
+            const bot = pFrom.y < pTo.y ? pTo : pFrom;
+            const y1 = top.y + 42;
+            const y2 = bot.y - 42;
+            const cy = (y1 + y2) / 2;
+            const d = `M ${top.x} ${y1} C ${top.x} ${cy}, ${bot.x} ${cy}, ${bot.x} ${y2}`;
+            pathsHtml += `<path class="connector-path" d="${d}" stroke="${lineColor}" stroke-width="2.2" />`;
+          }
+        }
+        connectorsSvg.innerHTML = pathsHtml;
+      }
+
+      // Render Node Cards
+      function renderTree() {
+        computeLayout();
+        renderConnectors();
+        memberCountLabel.textContent = `${members.length} ${members.length === 1 ? 'member' : 'members'}`;
+
+        const existingIds = new Set(Array.from(nodesLayer.children).map(el => el.dataset.id));
+        const currentIds = new Set(members.map(m => m.id));
+
+        // Remove deleted DOM nodes
+        for (const id of existingIds) {
+          if (!currentIds.has(id)) {
+            const el = nodesLayer.querySelector(`[data-id="${id}"]`);
+            if (el) el.remove();
+          }
+        }
+
+        // Create or update cards
+        for (const m of members) {
+          const pos = positions.get(m.id);
+          if (!pos) continue;
+
+          let card = nodesLayer.querySelector(`[data-id="${m.id}"]`);
+          if (!card) {
+            card = document.createElement('div');
+            card.dataset.id = m.id;
+            card.addEventListener('click', (e) => {
+              e.stopPropagation();
+              selectMember(m.id);
+            });
+            nodesLayer.appendChild(card);
+          }
+
+          const badgeClass = REL_BADGE_STYLES[m.relationship] || REL_BADGE_STYLES['Custom'];
+          const isSelected = m.id === selectedId;
+
+          card.className = `node-card rounded-3xl p-3.5 cursor-pointer bg-white/85 dark:bg-slate-900/75 border ${
+            isSelected
+              ? 'selected border-indigo-500'
+              : 'border-slate-200/90 dark:border-slate-700/70 shadow-xl shadow-slate-900/8 dark:shadow-black/40 hover:border-indigo-400/60'
+          }`;
+          card.style.left = `${pos.x}px`;
+          card.style.top = `${pos.y}px`;
+
+          card.innerHTML = `
+            <div class="flex items-center gap-3">
+              <div class="w-11 h-11 rounded-2xl flex items-center justify-center text-white font-semibold text-base shadow-md shrink-0" style="background: linear-gradient(135deg, ${m.color}, ${m.color}cc)">
+                ${m.emoji ? `<span>${escapeHtml(m.emoji)}</span>` : escapeHtml(getInitials(m.name))}
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="text-sm font-semibold truncate text-slate-900 dark:text-slate-100">${escapeHtml(m.name)}</div>
+                <div class="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                  <span class="text-[10px] font-medium px-2 py-0.5 rounded-full ${badgeClass}">${escapeHtml(getLabel(m))}</span>
+                  ${m.birth ? `<span class="text-[10px] text-slate-400 dark:text-slate-500">${escapeHtml(m.birth)}</span>` : ''}
+                </div>
+              </div>
+            </div>
+          `;
+        }
+      }
+
+      function escapeHtml(str) {
+        return String(str).replace(/[&<>"']/g, s => ({
+          '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[s]));
+      }
+
+      // Camera & Transform
+      function applyCamera(smooth = false) {
+        if (smooth) world.classList.add('smooth-transition');
+        else world.classList.remove('smooth-transition');
+        world.style.transform = `translate3d(${camera.x}px, ${camera.y}px, 0) scale(${camera.scale})`;
+        zoomLabel.textContent = `${Math.round(camera.scale * 100)}%`;
+      }
+
+      function centerOnPoint(worldX, worldY, targetScale = 1) {
+        const vw = viewport.clientWidth;
+        const vh = viewport.clientHeight;
+        camera.scale = Math.min(2.2, Math.max(0.35, targetScale));
+        camera.x = vw / 2 - worldX * camera.scale;
+        camera.y = vh / 2 - worldY * camera.scale;
+        applyCamera(true);
+      }
+
+      function resetView() {
+        const root = members.find(m => m.relationship === 'Self') || members[0];
+        const pos = root ? positions.get(root.id) : { x: 0, y: 0 };
+        const vw = viewport.clientWidth;
+        const initialScale = vw < 640 ? 0.78 : 0.98;
+        centerOnPoint(pos ? pos.x : 0, pos ? pos.y : 0, initialScale);
+      }
+
+      function focusMember(id) {
+        const pos = positions.get(id);
+        if (!pos) return;
+        centerOnPoint(pos.x, pos.y, Math.max(camera.scale, 1));
+        selectMember(id);
+        const card = nodesLayer.querySelector(`[data-id="${id}"]`);
+        if (card) {
+          card.classList.remove('focus-pulse');
+          void card.offsetWidth;
+          card.classList.add('focus-pulse');
+        }
+      }
+
+      // Panning (Mouse & Touch)
+      viewport.addEventListener('pointerdown', (e) => {
+        if (e.target.closest('.node-card')) return;
+        isDragging = true;
+        viewport.classList.add('grabbing');
+        dragStartX = e.clientX;
+        dragStartY = e.clientY;
+        camStartX = camera.x;
+        camStartY = camera.y;
+        world.classList.remove('smooth-transition');
+        viewport.setPointerCapture(e.pointerId);
+      });
+
+      viewport.addEventListener('pointermove', (e) => {
+        if (!isDragging) return;
+        camera.x = camStartX + (e.clientX - dragStartX);
+        camera.y = camStartY + (e.clientY - dragStartY);
+        applyCamera(false);
+      });
+
+      const endDrag = () => {
+        isDragging = false;
+        viewport.classList.remove('grabbing');
+      };
+      viewport.addEventListener('pointerup', endDrag);
+      viewport.addEventListener('pointercancel', endDrag);
+
+      // Click empty canvas closes drawer
+      viewport.addEventListener('click', (e) => {
+        if (!e.target.closest('.node-card')) closeDrawer();
+      });
+
+      // Wheel Zoom centered on cursor
+      viewport.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.1 : 0.91;
+        const newScale = Math.min(2.2, Math.max(0.35, camera.scale * factor));
+        const rect = viewport.getBoundingClientRect();
+        const mx = e.clientX - rect.left;
+        const my = e.clientY - rect.top;
+
+        camera.x = mx - (mx - camera.x) * (newScale / camera.scale);
+        camera.y = my - (my - camera.y) * (newScale / camera.scale);
+        camera.scale = newScale;
+        applyCamera(false);
+      }, { passive: false });
+
+      // Zoom Buttons
+      document.getElementById('zoomInBtn').addEventListener('click', () => {
+        const vw = viewport.clientWidth, vh = viewport.clientHeight;
+        const newScale = Math.min(2.2, camera.scale * 1.2);
+        camera.x = vw / 2 - (vw / 2 - camera.x) * (newScale / camera.scale);
+        camera.y = vh / 2 - (vh / 2 - camera.y) * (newScale / camera.scale);
+        camera.scale = newScale;
+        applyCamera(true);
+      });
+      document.getElementById('zoomOutBtn').addEventListener('click', () => {
+        const vw = viewport.clientWidth, vh = viewport.clientHeight;
+        const newScale = Math.max(0.35, camera.scale / 1.2);
+        camera.x = vw / 2 - (vw / 2 - camera.x) * (newScale / camera.scale);
+        camera.y = vh / 2 - (vh / 2 - camera.y) * (newScale / camera.scale);
+        camera.scale = newScale;
+        applyCamera(true);
+      });
+      document.getElementById('resetViewBtn').addEventListener('click', resetView);
+
+      // Selection & Drawer
+      function selectMember(id) {
+        selectedId = id;
+        const m = members.find(x => x.id === id);
+        if (!m) return;
+        renderTree();
+
+        const avatar = document.getElementById('drawerAvatar');
+        avatar.style.background = `linear-gradient(135deg, ${m.color}, ${m.color}cc)`;
+        avatar.textContent = m.emoji || getInitials(m.name);
+
+        document.getElementById('drawerName').textContent = m.name;
+        const badge = document.getElementById('drawerBadge');
+        badge.textContent = getLabel(m);
+        badge.className = `inline-block text-[11px] font-medium px-2 py-0.5 rounded-full mt-0.5 ${REL_BADGE_STYLES[m.relationship] || REL_BADGE_STYLES['Custom']}`;
+
+        document.getElementById('drawerBirth').textContent = m.birth ? `Born: ${m.birth}` : '';
+        document.getElementById('drawerBio').textContent = m.bio || 'No bio or note added yet.';
+
+        detailDrawer.classList.remove('translate-x-[120%]', 'opacity-0', 'pointer-events-none');
+      }
+
+      function closeDrawer() {
+        selectedId = null;
+        detailDrawer.classList.add('translate-x-[120%]', 'opacity-0', 'pointer-events-none');
+        renderTree();
+      }
+      document.getElementById('closeDrawerBtn').addEventListener('click', closeDrawer);
+
+      document.getElementById('drawerAddRelativeBtn').addEventListener('click', () => {
+        openModal({ defaultRelatedTo: selectedId });
+      });
+      document.getElementById('drawerEditBtn').addEventListener('click', () => {
+        const m = members.find(x => x.id === selectedId);
+        if (m) openModal({ editMember: m });
+      });
+      document.getElementById('drawerDeleteBtn').addEventListener('click', () => {
+        if (!selectedId) return;
+        const m = members.find(x => x.id === selectedId);
+        if (!m) return;
+        deleteTargetId = m.id;
+        document.getElementById('confirmText').textContent = `Are you sure you want to remove "${m.name}" from your family tree?`;
+        confirmModal.classList.remove('modal-hidden');
+      });
+
+      // Delete confirmation
+      document.getElementById('confirmCancelBtn').addEventListener('click', () => {
+        confirmModal.classList.add('modal-hidden');
+        deleteTargetId = null;
+      });
+      document.getElementById('confirmYesBtn').addEventListener('click', () => {
+        if (deleteTargetId) {
+          members = members.filter(m => m.id !== deleteTargetId);
+          // Reassign orphaned references safely
+          members.forEach(m => { if (m.relatedTo === deleteTargetId) m.relatedTo = null; });
+          saveData();
+          closeDrawer();
+          renderTree();
+          showToast('Member removed');
+        }
+        confirmModal.classList.add('modal-hidden');
+        deleteTargetId = null;
+      });
+
+      // Color Picker
+      function renderColorPicker() {
+        const wrap = document.getElementById('colorPicker');
+        wrap.innerHTML = AVATAR_COLORS.map(c => `
+          <button type="button" data-color="${c}"
+            class="w-7 h-7 rounded-full transition transform hover:scale-110 ${c === chosenColor ? 'ring-2 ring-offset-2 ring-indigo-500 dark:ring-offset-slate-900 scale-110' : ''}"
+            style="background:${c}"></button>
+        `).join('');
+        wrap.querySelectorAll('button').forEach(btn => {
+          btn.addEventListener('click', () => {
+            chosenColor = btn.dataset.color;
+            renderColorPicker();
+          });
+        });
+      }
+
+      // Add/Edit Modal
+      const relSelect = document.getElementById('formRelationship');
+      const customRelWrap = document.getElementById('customRelWrap');
+      const relatedToWrap = document.getElementById('relatedToWrap');
+      const relatedToSelect = document.getElementById('formRelatedTo');
+
+      relSelect.addEventListener('change', () => {
+        customRelWrap.classList.toggle('hidden', relSelect.value !== 'Custom');
+        relatedToWrap.classList.toggle('hidden', relSelect.value === 'Self');
+      });
+
+      function openModal({ editMember = null, defaultRelatedTo = null } = {}) {
+        document.getElementById('modalTitle').textContent = editMember ? 'Edit Family Member' : 'Add Family Member';
+        document.getElementById('formId').value = editMember ? editMember.id : '';
+        document.getElementById('formName').value = editMember ? editMember.name : '';
+        document.getElementById('formRelationship').value = editMember ? editMember.relationship : 'Brother';
+        document.getElementById('formCustomRel').value = editMember ? (editMember.customRel || '') : '';
+        document.getElementById('formBirth').value = editMember ? (editMember.birth || '') : '';
+        document.getElementById('formEmoji').value = editMember ? (editMember.emoji || '') : '';
+        document.getElementById('formBio').value = editMember ? (editMember.bio || '') : '';
+        chosenColor = editMember ? editMember.color : AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
+        renderColorPicker();
+
+        // Populate Related To dropdown
+        relatedToSelect.innerHTML = `<option value="">None (Root)</option>` +
+          members
+            .filter(m => !editMember || m.id !== editMember.id)
+            .map(m => `<option value="${m.id}">${escapeHtml(m.name)} (${escapeHtml(getLabel(m))})</option>`)
+            .join('');
+
+        if (editMember) {
+          relatedToSelect.value = editMember.relatedTo || '';
+        } else {
+          const fallback = members.find(m => m.relationship === 'Self') || members[0];
+          relatedToSelect.value = defaultRelatedTo || (fallback ? fallback.id : '');
+        }
+
+        relSelect.dispatchEvent(new Event('change'));
+        memberModal.classList.remove('modal-hidden');
+        setTimeout(() => document.getElementById('formName').focus(), 120);
+      }
+
+      function closeModal() {
+        memberModal.classList.add('modal-hidden');
+      }
+      document.getElementById('fabAddBtn').addEventListener('click', () => openModal({ defaultRelatedTo: selectedId }));
+      document.getElementById('closeModalBtn').addEventListener('click', closeModal);
+      document.getElementById('cancelModalBtn').addEventListener('click', closeModal);
+
+      memberForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const id = document.getElementById('formId').value;
+        const name = document.getElementById('formName').value.trim();
+        if (!name) return;
+
+        const payload = {
+          id: id || uid(),
+          name,
+          relationship: relSelect.value,
+          customRel: document.getElementById('formCustomRel').value.trim(),
+          relatedTo: relSelect.value === 'Self' ? null : (relatedToSelect.value || null),
+          birth: document.getElementById('formBirth').value.trim(),
+          emoji: document.getElementById('formEmoji').value.trim(),
+          bio: document.getElementById('formBio').value.trim(),
+          color: chosenColor
+        };
+
+        if (id) {
+          const idx = members.findIndex(m => m.id === id);
+          if (idx !== -1) members[idx] = payload;
+          showToast(`Updated ${name}`);
+        } else {
+          members.push(payload);
+          showToast(`Added ${name}`);
+        }
+
+        saveData();
+        closeModal();
+        renderTree();
+        setTimeout(() => focusMember(payload.id), 120);
+      });
+
+      // Search
+      searchInput.addEventListener('input', () => {
+        const q = searchInput.value.trim().toLowerCase();
+        clearSearchBtn.classList.toggle('hidden', !q);
+        if (!q) { searchResults.classList.add('hidden'); return; }
+
+        const matches = members.filter(m =>
+          m.name.toLowerCase().includes(q) ||
+          getLabel(m).toLowerCase().includes(q) ||
+          (m.bio && m.bio.toLowerCase().includes(q))
+        );
+
+        if (matches.length === 0) {
+          searchResults.innerHTML = `<div class="px-4 py-3 text-xs text-slate-500">No family members found.</div>`;
+        } else {
+          searchResults.innerHTML = matches.map(m => `
+            <button type="button" data-id="${m.id}" class="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left hover:bg-indigo-500/10 transition">
+              <span class="w-7 h-7 rounded-xl flex items-center justify-center text-white text-xs font-semibold shrink-0" style="background:${m.color}">${m.emoji || escapeHtml(getInitials(m.name))}</span>
+              <div class="min-w-0">
+                <div class="text-xs font-medium truncate">${escapeHtml(m.name)}</div>
+                <div class="text-[10px] text-slate-500">${escapeHtml(getLabel(m))}</div>
+              </div>
+            </button>
+          `).join('');
+          searchResults.querySelectorAll('button').forEach(btn => {
+            btn.addEventListener('click', () => {
+              focusMember(btn.dataset.id);
+              searchResults.classList.add('hidden');
+              searchInput.blur();
+            });
+          });
+        }
+        searchResults.classList.remove('hidden');
+      });
+
+      clearSearchBtn.addEventListener('click', () => {
+        searchInput.value = '';
+        clearSearchBtn.classList.add('hidden');
+        searchResults.classList.add('hidden');
+      });
+
+      document.addEventListener('click', (e) => {
+        if (!e.target.closest('#searchInput') && !e.target.closest('#searchResults')) {
+          searchResults.classList.add('hidden');
+        }
+      });
+
+      // Export / Import JSON
+      document.getElementById('exportBtn').addEventListener('click', () => {
+        const blob = new Blob([JSON.stringify(members, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'kinfolk-family-tree.json';
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast('Exported tree as JSON');
+      });
+
+      document.getElementById('importInput').addEventListener('change', (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            const parsed = JSON.parse(reader.result);
+            if (!Array.isArray(parsed) || parsed.length === 0) throw new Error('Invalid format');
+            members = parsed;
+            saveData();
+            closeDrawer();
+            renderTree();
+            resetView();
+            showToast(`Imported ${members.length} members`);
+          } catch (err) {
+            showToast('Invalid JSON file');
+          }
+        };
+        reader.readAsText(file);
+        e.target.value = '';
+      });
+
+      // Init
+      initTheme();
+      loadData();
+      renderTree();
+      window.addEventListener('load', () => {
+        resetView();
+      });
+      window.addEventListener('resize', () => {
+        applyCamera(false);
+      });
+    })();
+  </script>
+</body>
+</html>
